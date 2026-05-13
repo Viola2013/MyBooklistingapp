@@ -1,72 +1,73 @@
 package com.example.android.mybooklistingapp;
 
-/*
-  Created by Mervi on 26.6.2017.
- */
-
+import android.util.Log;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
-
 import java.util.ArrayList;
 import java.util.List;
 
-class QueryUtils {
+public class QueryUtils {
 
-    private QueryUtils() {
-    }
+    private static final String LOG_TAG = QueryUtils.class.getSimpleName();
 
     public static List<BookListing> extractBookListings(String json) {
         List<BookListing> bookListings = new ArrayList<>();
 
         try {
             JSONObject jsonResponse = new JSONObject(json);
-            if (jsonResponse.getInt("totalItems") == 0) {
+            if (jsonResponse.optInt("totalItems") == 0 || !jsonResponse.has("items")) {
                 return bookListings;
-
             }
             JSONArray jsonArray = jsonResponse.getJSONArray("items");
 
             for (int i = 0; i < jsonArray.length(); i++) {
                 JSONObject bookListObject = jsonArray.getJSONObject(i);
+                String id = bookListObject.getString("id");
                 JSONObject bookListInfo = bookListObject.getJSONObject("volumeInfo");
-                String bookListTitle = bookListInfo.getString("title");
-                String authors = "";
-
+                
+                String title = bookListInfo.optString("title", "No Title");
+                String description = bookListInfo.optString("description", "No description available.");
+                String infoLink = bookListInfo.optString("infoLink", "");
+                
+                String authors;
                 if (bookListInfo.has("authors")) {
-                    JSONArray authorsArray = bookListInfo.getJSONArray("authors");
-                    for (int j = 0; j < authorsArray.length(); j++) {
-                        authors += (authorsArray.getString(j));
-                    }
+                    authors = formatAuthorsList(bookListInfo.getJSONArray("authors"));
                 } else {
                     authors = "Unknown Author";
                 }
 
-                BookListing bookListing = new BookListing(bookListTitle, authors);
-                bookListings.add(bookListing);
+                String thumbnailUrl = "";
+                if (bookListInfo.has("imageLinks")) {
+                    JSONObject imageLinks = bookListInfo.getJSONObject("imageLinks");
+                    thumbnailUrl = imageLinks.optString("thumbnail", "");
+                    // Ensure the URL uses https
+                    if (thumbnailUrl.startsWith("http://")) {
+                        thumbnailUrl = thumbnailUrl.replace("http://", "https://");
+                    }
+                }
+
+                bookListings.add(new BookListing(id, title, authors, thumbnailUrl, description, infoLink));
             }
         } catch (JSONException e) {
-            e.printStackTrace();
+            Log.e(LOG_TAG, "Problem parsing the book JSON results", e);
         }
 
         return bookListings;
     }
 
     private static String formatAuthorsList(JSONArray authorsList) throws JSONException {
-        String aList = null;
-
-        if (authorsList.length() == 0) {
-            return null;
+        if (authorsList == null || authorsList.length() == 0) {
+            return "";
         }
 
+        StringBuilder authorsBuilder = new StringBuilder();
         for (int i = 0; i < authorsList.length(); i++) {
-            if (i == 0) {
-                aList = authorsList.getString(0);
-            } else {
-                aList += ", " + authorsList.getString(i);
+            if (i > 0) {
+                authorsBuilder.append(", ");
             }
+            authorsBuilder.append(authorsList.getString(i));
         }
-
-        return aList;
+        return authorsBuilder.toString();
     }
 }

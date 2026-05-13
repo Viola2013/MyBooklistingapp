@@ -1,7 +1,17 @@
 <resources>
-    <string name="app_name">My Book listing app</string>
-        <string name="text">Enter an author or book title to search.. </string>
-        <string name="hint_search">enter keywords to search</string>
-        <string name="no_books_found">No books found by that author or title.\nPlease try another.</string>
-        <string name="no_internet_connection">No internet connection available.\nPlease check your connection settings.</string>
-        </resources>
+    <string name="app_name">My Book finder app</string>
+    <string name="hint_search">Search books&#8230;</string>
+    <string name="search_instruction">Start by searching for a title, author, or keyword below.</string>
+    <string name="no_books_found">No books found by that author or title.\nPlease try another.</string>
+    <string name="no_internet_connection">No internet connection available.\nPlease check your connection settings.</string>
+    <string name="error_fetching_data">Error fetching data from server.\nPlease try again later.</string>
+    <string name="search_button">Search</string>
+
+    <!-- Welcome Page -->
+    <string name="welcome_title">Welcome to BookFinder</string>
+    <string name="welcome_description">Discover millions of books from around the world. Search by title, author, or keywords to find your next great read.</string>
+    <string name="welcome_get_started">Get Started</string>
+    <string name="welcome_logo_description">App logo</string>
+    <string name="action_favorites">Favorites</string>
+    <string name="no_favorites">No favorites saved yet</string>
+</resources>

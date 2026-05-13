@@ -1,235 +1,314 @@
 package com.example.android.mybooklistingapp;
-import android.app.LoaderManager;
+
 import android.content.Context;
-import android.content.Intent;
-import android.content.Loader;
-import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
-import android.net.NetworkInfo;
-import android.net.Uri;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Bundle;
-import android.preference.PreferenceManager;
-import android.support.v4.widget.SwipeRefreshLayout;
-import android.support.v7.app.AppCompatActivity;
-import android.support.v7.widget.LinearLayoutManager;
-import android.support.v7.widget.RecyclerView;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
-import android.view.Menu;
-import android.view.MenuItem;
 import android.view.View;
-import android.widget.ProgressBar;
-import android.widget.TextView;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.recyclerview.widget.LinearLayoutManager;
+
+import com.example.android.mybooklistingapp.databinding.ActivityMainBinding;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
-public class MainActivity extends AppCompatActivity implements LoaderManager
-        .LoaderCallbacks<List<NewsItem>> {
+public class MainActivity extends AppCompatActivity {
 
-    /** Constant value for the book loader ID */
-    private static final int BOOK_LOADER_ID = 1;
+    private static final String GOOGLE_BOOKS_API_URL = "https://www.googleapis.com/books/v1/volumes?q=";
+    private static final String API_KEY = BuildConfig.API_KEY;
 
-    /** Loader for background thread */
-    private static LoaderManager loaderManager;
-
-    /** Initial Query which will be combined with the user's input */
-    private static final String API_INITIAL_QUERY = "https://content.guardianapis.com/search?";
-
-    /** Adapter for the List */
-    private static NewsAdapter newsAdapter;
-
-    /** Textview displaying messages to the user */
-    TextView messageTextView;
-
-    /** Spinner displaying progress to user */
-    ProgressBar progressBar;
-
-    /** Refresh Layout */
-    SwipeRefreshLayout swipeRefreshLayout;
-
-    /** Network info to check for internet connection*/
-    NetworkInfo networkInfo;
+    private ActivityMainBinding binding;
+    private BookAdapter mAdapter;
+    private BookDatabase mDb;
+    private boolean mShowingFavorites = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_main);
-        setTitle(getString(R.string.main_screen_title));
+        binding = ActivityMainBinding.inflate(getLayoutInflater());
+        setContentView(binding.getRoot());
 
-        // Initialize TextView and Spinner
-        messageTextView = (TextView) findViewById(R.id.message_textView);
-        progressBar = (ProgressBar) findViewById(R.id.progress_bar);
-
-        // Initialize SwipeRefreshLayout and assign Listener
-        swipeRefreshLayout = (SwipeRefreshLayout) findViewById(R.id.swipe_refresh);
-        swipeRefreshLayout.setColorSchemeColors(getColor(R.color.colorAccent));
-        swipeRefreshLayout.setOnRefreshListener(new SwipeRefreshLayout.OnRefreshListener() {
-            @Override
-            public void onRefresh() {
-                refreshRecyclerView();
+        mDb = BookDatabase.getInstance(this);
+        mAdapter = new BookAdapter();
+        
+        mDb.bookDao().getAllFavorites().observe(this, favorites -> {
+            List<String> ids = new ArrayList<>();
+            for (BookListing book : favorites) {
+                ids.add(book.getId());
+            }
+            mAdapter.setFavoriteIds(ids);
+            if (mShowingFavorites) {
+                mAdapter.setBooks(favorites);
+                if (favorites.isEmpty()) {
+                    binding.noBooksFound.setText(R.string.no_favorites);
+                    binding.emptyStateContainer.setVisibility(View.VISIBLE);
+                } else {
+                    binding.emptyStateContainer.setVisibility(View.GONE);
+                }
             }
         });
 
-        // Get a reference to the ConnectivityManager to check state of network connectivity
-        ConnectivityManager connMgr = (ConnectivityManager)
-                getSystemService(Context.CONNECTIVITY_SERVICE);
-        // Get details on the currently active default data network
-        networkInfo = connMgr.getActiveNetworkInfo();
+        mAdapter.setOnFavoriteClickListener(this::toggleFavorite);
 
-        // If there is a network connection, fetch data
-        if (networkInfo != null && networkInfo.isConnected()) {
-            // Show message for fetching data
-            messageTextView.setText(getString(R.string.message_fetching));
+        binding.recyclerView.setAdapter(mAdapter);
+        binding.recyclerView.setLayoutManager(new LinearLayoutManager(this));
 
-            // Initialize Loader and News Adapter
-            initializeLoaderAndAdapter();
-
-        } else {
-            // Hide progressBar
-            progressBar.setVisibility(View.GONE);
-
-            // Display error
-            messageTextView.setText(getString(R.string.message_no_internet));
-        }
-    }
-
-    @Override
-    public Loader<List<NewsItem>> onCreateLoader(int id, Bundle args) {
-        // Get an instance of SharedPreferences
-        SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this);
-
-        // Get search query preference
-        String searchQuery = sharedPreferences.getString(getString(R.string
-                .settings_search_query_key), getString(R.string.settings_search_query_default));
-
-        // Get order by preference
-        String orderBy = sharedPreferences.getString(getString(R.string
-                .settings_order_by_list_key), getString(R.string.settings_order_by_list_default));
-
-        // Build the Uri based on the preferences
-        Uri baseIri = Uri.parse(API_INITIAL_QUERY);
-        Uri.Builder uriBuilder = baseIri.buildUpon();
-
-        uriBuilder.appendQueryParameter("q", searchQuery);
-        uriBuilder.appendQueryParameter("order-by", orderBy);
-        uriBuilder.appendQueryParameter("api-key", "test");
-        Log.v("MainActivity", "Uri: " + uriBuilder);
-
-        // Create a new loader with the supplied Url
-        return new NewsLoader(this, uriBuilder.toString());
-    }
-
-    @Override
-    public void onLoadFinished(Loader<List<NewsItem>> loader, List<NewsItem> newsItems) {
-        // If there is a valid list of {@link BookItem}s, then add them to the adapter's
-        if (newsItems != null && !newsItems.isEmpty()) {
-            newsAdapter.addAll(newsItems);
-            // Hide loading indicator because the data has been loaded
-            progressBar.setVisibility(View.GONE);
-            // Hide message text
-            messageTextView.setText("");
-
-        } else {
-            // Hide loading indicator because the data has been loaded
-            progressBar.setVisibility(View.GONE);
-            // Set message text to display "No articles found!"
-            messageTextView.setText(getString(R.string.message_no_articles));
-        }
-        Log.v("MainActivity","Loader completed operation!");
-    }
-
-    @Override
-    public void onLoaderReset(Loader<List<NewsItem>> loader) {
-        newsAdapter.clearAll();
-    }
-
-    @Override
-    public boolean onCreateOptionsMenu(Menu menu) {
-        getMenuInflater().inflate(R.menu.main, menu);
-        return true;
-    }
-
-    @Override
-    public boolean onOptionsItemSelected(MenuItem item) {
-        int id = item.getItemId();
-        if (id == R.id.action_settings) {
-            Intent settingsIntent = new Intent(this, SettingsActivity.class);
-            startActivity(settingsIntent);
-            return true;
-        } else if (id == R.id.menu_refresh) {
-            refreshRecyclerView();
-            return true;
-        }
-        return super.onOptionsItemSelected(item);
-    }
-
-    public void initializeLoaderAndAdapter() {
-        // Get a reference to the LoaderManager, in order to interact with loaders.
-        loaderManager = getLoaderManager();
-
-        // Initialize the loader. Pass in the int ID constant defined above and pass in null for
-        // the bundle. Pass in this activity for the LoaderCallbacks parameter (which is valid
-        // because this activity implements the LoaderCallbacks interface).
-        loaderManager.initLoader(BOOK_LOADER_ID, null, this);
-
-        // Lookup the recyclerView in activity layout
-        RecyclerView recyclerView = (RecyclerView) findViewById(R.id.recycler_view);
-        // Create adapter passing the data
-        newsAdapter = new NewsAdapter(this, new ArrayList<NewsItem>());
-        // Attach the adapter to the recyclerView to populate items
-        recyclerView.setAdapter(newsAdapter);
-        // Set layout manager to position the items
-        recyclerView.setLayoutManager(new LinearLayoutManager(this));
-
-    }
-
-    public void refreshRecyclerView() {
-        // Get a reference to the ConnectivityManager to check state of network connectivity
-        ConnectivityManager connMgr = (ConnectivityManager)
-                getSystemService(Context.CONNECTIVITY_SERVICE);
-        // Get details on the currently active default data network
-        networkInfo = connMgr.getActiveNetworkInfo();
-        Log.v("MainActivity", "networkInfo: " + networkInfo);
-
-        if (networkInfo != null && networkInfo.isConnected()) {
-            // Show message text
-            messageTextView.setText(getString(R.string.message_refreshing));
-            // Show loading indicator
-            progressBar.setVisibility(View.VISIBLE);
-
-            // Check if newsAdapter is not null (which will happen if on launch there was no
-            // connection)
-            if (newsAdapter != null) {
-                // Clear the adapter
-                newsAdapter.clearAll();
+        binding.toolbar.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == R.id.action_favorites) {
+                toggleShowFavorites();
+                return true;
             }
-            if (loaderManager != null) {
-                // Restart Loader
-                loaderManager.restartLoader(BOOK_LOADER_ID, null, this);
-                // Inform SwipeRefreshLayout that loading is complete so it can hide its progress bar
-                swipeRefreshLayout.setRefreshing(false);
+            return false;
+        });
+
+        binding.searchBtn.setOnClickListener(v -> {
+            String query = Objects.requireNonNull(binding.editText.getText()).toString().trim();
+            if (query.isEmpty()) {
+                Toast.makeText(MainActivity.this, "Please enter a search term", Toast.LENGTH_SHORT).show();
             } else {
-                initializeLoaderAndAdapter();
-                // Inform SwipeRefreshLayout that loading is complete so it can hide its progress bar
-                swipeRefreshLayout.setRefreshing(false);
+                searchBooks(query);
             }
+        });
 
-        } else {
-            // Hide progressBar
-            progressBar.setVisibility(View.GONE);
-
-            // Check if newsAdapter is not null (which will happen if on launch there was no
-            // connection)
-            if (newsAdapter != null) {
-                // Clear the adapter
-                newsAdapter.clearAll();
+        binding.editText.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE || 
+                actionId == EditorInfo.IME_ACTION_GO || (event != null && event.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER)) {
+                String query = Objects.requireNonNull(binding.editText.getText()).toString().trim();
+                if (!query.isEmpty()) {
+                    searchBooks(query);
+                    return true;
+                }
             }
+            return false;
+        });
 
-            // Display error
-            messageTextView.setText(getString(R.string.message_no_internet));
-            swipeRefreshLayout.setRefreshing(false);
+        binding.swipeRefresh.setOnRefreshListener(() -> {
+            String query = Objects.requireNonNull(binding.editText.getText()).toString().trim();
+            if (!query.isEmpty()) {
+                searchBooks(query);
+            } else {
+                binding.swipeRefresh.setRefreshing(false);
+            }
+        });
+
+        if (savedInstanceState != null) {
+            mShowingFavorites = savedInstanceState.getBoolean("showing_favorites", false);
+            String savedQuery = savedInstanceState.getString("search_query", "");
+            if (mShowingFavorites) {
+                mShowingFavorites = false; 
+                toggleShowFavorites();
+            } else if (!savedQuery.isEmpty()) {
+                binding.editText.setText(savedQuery);
+                // Ensure initial state is hidden immediately to avoid test race conditions
+                binding.emptyStateContainer.setVisibility(View.GONE);
+                binding.progressIndicator.setVisibility(View.VISIBLE);
+                // Delay slightly to ensure UI is settled after rotation
+                binding.editText.postDelayed(() -> searchBooks(savedQuery), 200);
+            }
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putBoolean("showing_favorites", mShowingFavorites);
+        outState.putString("search_query", Objects.requireNonNull(binding.editText.getText()).toString());
+    }
+
+    private void searchBooks(String query) {
+        if (query == null || query.trim().isEmpty()) {
+            Log.d("MainActivity", "searchBooks: query is empty, skipping");
+            return;
+        }
+        
+        // Prevent multiple simultaneous requests
+        if (binding.progressIndicator.getVisibility() == View.VISIBLE) {
+            Log.d("MainActivity", "searchBooks: search already in progress, skipping");
+            return;
         }
 
+        Log.d("MainActivity", "searchBooks: starting search for query=" + query);
+        mShowingFavorites = false;
+        
+        // Ensure initial state is hidden immediately
+        binding.emptyStateContainer.setVisibility(View.GONE);
+        binding.progressIndicator.setVisibility(View.VISIBLE);
+        
+        if (isNetworkAvailable()) {
+            ExecutorService executor = Executors.newSingleThreadExecutor();
+            Handler handler = new Handler(Looper.getMainLooper());
+
+            executor.execute(() -> {
+                String response = null;
+                try {
+                    String encodedQuery = URLEncoder.encode(query, "UTF-8");
+                    String url = GOOGLE_BOOKS_API_URL + encodedQuery + "&maxResults=20&key=" + API_KEY;
+                    Log.d("MainActivity", "searchBooks: making request to " + url);
+                    response = makeHttpRequest(url);
+                } catch (IOException e) {
+                    Log.e("MainActivity", "Error making HTTP request", e);
+                }
+
+                final String finalResponse = response;
+                handler.post(() -> {
+                    Log.d("MainActivity", "searchBooks: response received, finalResponse null? " + (finalResponse == null));
+                    binding.progressIndicator.setVisibility(View.GONE);
+                    binding.swipeRefresh.setRefreshing(false);
+
+                    if (finalResponse != null) {
+                        List<BookListing> books = QueryUtils.extractBookListings(finalResponse);
+                        Log.d("MainActivity", "searchBooks: books extracted, count=" + (books != null ? books.size() : 0));
+                        if (books != null && !books.isEmpty()) {
+                            mAdapter.setBooks(books);
+                            binding.emptyStateContainer.setVisibility(View.GONE);
+                        } else {
+                            mAdapter.clear();
+                            binding.noBooksFound.setText(R.string.no_books_found);
+                            binding.emptyStateContainer.setVisibility(View.VISIBLE);
+                        }
+                    } else {
+                        mAdapter.clear();
+                        binding.noBooksFound.setText(R.string.error_fetching_data);
+                        binding.emptyStateContainer.setVisibility(View.VISIBLE);
+                    }
+                });
+            });
+        } else {
+            Log.d("MainActivity", "searchBooks: no network available");
+            binding.swipeRefresh.setRefreshing(false);
+            mAdapter.clear();
+            binding.noBooksFound.setText(R.string.no_internet_connection);
+            binding.emptyStateContainer.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private String makeHttpRequest(String urlString) throws IOException {
+        String jsonResponse = null;
+        HttpURLConnection urlConnection = null;
+        InputStream inputStream = null;
+        try {
+            URL url = new URL(urlString);
+            urlConnection = (HttpURLConnection) url.openConnection();
+            urlConnection.setReadTimeout(10000 /* milliseconds */);
+            urlConnection.setConnectTimeout(15000 /* milliseconds */);
+            urlConnection.setRequestMethod("GET");
+            urlConnection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/90.0.4430.91 Mobile Safari/537.36");
+            urlConnection.setRequestProperty("X-Android-Package", getPackageName());
+            // Note: In a real app, you should fetch the SHA-1 at runtime, but for now we'll try with just the package name
+            // or suggest the user to remove restrictions in the console.
+            urlConnection.connect();
+
+            int responseCode = urlConnection.getResponseCode();
+            if (responseCode == 200) {
+                inputStream = urlConnection.getInputStream();
+                jsonResponse = readFromStream(inputStream);
+            } else {
+                Log.e("MainActivity", "Error response code: " + responseCode);
+                InputStream errorStream = urlConnection.getErrorStream();
+                if (errorStream != null) {
+                    String errorDetail = readFromStream(errorStream);
+                    Log.e("MainActivity", "Error details: " + errorDetail);
+                }
+            }
+        } finally {
+            if (urlConnection != null) {
+                urlConnection.disconnect();
+            }
+            if (inputStream != null) {
+                inputStream.close();
+            }
+        }
+        return jsonResponse;
+    }
+
+    private String readFromStream(InputStream inputStream) throws IOException {
+        StringBuilder output = new StringBuilder();
+        if (inputStream != null) {
+            InputStreamReader inputStreamReader = new InputStreamReader(inputStream, StandardCharsets.UTF_8);
+            BufferedReader reader = new BufferedReader(inputStreamReader);
+            String line = reader.readLine();
+            while (line != null) {
+                output.append(line);
+                line = reader.readLine();
+            }
+        }
+        return output.toString();
+    }
+
+    private boolean isNetworkAvailable() {
+        ConnectivityManager connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (connectivityManager != null) {
+            Network activeNetwork = connectivityManager.getActiveNetwork();
+            NetworkCapabilities capabilities = connectivityManager.getNetworkCapabilities(activeNetwork);
+            return capabilities != null && (
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            );
+        }
+        return false;
+    }
+
+    private void toggleFavorite(BookListing book) {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        executor.execute(() -> {
+            if (checkFavoriteSync(book.getId())) {
+                mDb.bookDao().delete(book);
+            } else {
+                mDb.bookDao().insert(book);
+            }
+        });
+    }
+
+    private boolean checkFavoriteSync(String bookId) {
+        return mDb.bookDao().isFavorite(bookId);
+    }
+
+    private void toggleShowFavorites() {
+        mShowingFavorites = !mShowingFavorites;
+        if (mShowingFavorites) {
+            // Trigger UI update by fetching current favorites
+            ExecutorService executor = Executors.newSingleThreadExecutor();
+            Handler handler = new Handler(Looper.getMainLooper());
+            executor.execute(() -> {
+                List<BookListing> favorites = mDb.bookDao().getAllFavoritesSync();
+                handler.post(() -> {
+                    if (mShowingFavorites) {
+                        if (favorites != null && !favorites.isEmpty()) {
+                            mAdapter.setBooks(favorites);
+                            binding.emptyStateContainer.setVisibility(View.GONE);
+                        } else {
+                            mAdapter.clear();
+                            binding.noBooksFound.setText(R.string.no_favorites);
+                            binding.emptyStateContainer.setVisibility(View.VISIBLE);
+                        }
+                    }
+                });
+            });
+        } else {
+            mAdapter.clear();
+            binding.noBooksFound.setText(R.string.search_instruction);
+            binding.emptyStateContainer.setVisibility(View.VISIBLE);
+        }
     }
 }
